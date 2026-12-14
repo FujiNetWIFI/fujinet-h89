@@ -28,6 +28,7 @@ K_DEV           equ     2       ; LP:, AT:, ... named alone
 CH_SRC          equ     0       ; the channels
 CH_DST          equ     1
 CH_DIR          equ     2       ; a directory read for a *
+CH_CMD          equ     3       ; a command file (kept open while commands run)
 
 DE_LEN          equ     23      ; a directory entry
 DE_PER          equ     22      ; to a directory block
@@ -86,8 +87,158 @@ start_args:
         ld      b,255
         ld      c,0xFF
         SCALL   SC_CONSL
+
+        ; @FILE runs commands from a text file. HDOS leaves the command
+        ; separator (usually a leading space) in the argument tail, so skip
+        ; leading spaces before looking for the @ marker.
+        ; The file contents themselves are read verbatim.
+        ld      hl,line
+        call    skip_sp
+        cp      '@'
+        jr      nz,start_normal
+        inc     hl
+        ld      a,(hl)
+        or      a
+        jp      z,cmdfile_no_name
+        ld      (cmdfile_name),hl
+        jp      cmdfile_open
+start_normal:
         ld      hl,line
         jp      npip_main
+
+;-----------------------------------------------------------------------------
+; Read and execute commands from @FILE. Keep the input sector in its own
+; buffer: command execution uses buf/obuf and may overwrite them.
+;-----------------------------------------------------------------------------
+
+cmdfile_open:
+        ld      a,CH_CMD
+        ld      hl,(cmdfile_name)
+        ld      de,defaults
+        SCALL   SC_OPENR
+        jr      c,cmdfile_open_error
+        ld      hl,line
+        ld      (cmdfile_line_ptr),hl
+        xor     a
+        ld      (cmdfile_line_len),a
+        ld      (cmdfile_long),a
+        jr      cmdfile_read
+
+cmdfile_open_error:
+        call    os_errmsg
+        call    os_crlf
+        jp      os_exit
+
+cmdfile_read:
+        ld      a,CH_CMD
+        ld      bc,256
+        ld      de,cmdfile_buf
+        SCALL   SC_READ
+        jr      c,cmdfile_read_error
+        ld      hl,cmdfile_buf
+        ld      (cmdfile_ptr),hl
+        ld      hl,cmdfile_buf+256
+        ld      (cmdfile_end),hl
+
+cmdfile_scan:
+        ld      hl,(cmdfile_ptr)
+        ld      de,(cmdfile_end)
+        or      a
+        sbc     hl,de
+        jr      z,cmdfile_read
+        ld      hl,(cmdfile_ptr)
+        ld      a,(hl)
+        inc     hl
+        ld      (cmdfile_ptr),hl
+        or      a
+        jr      z,cmdfile_finish       ; HDOS pads the last sector with NUL
+        cp      13
+        jr      z,cmdfile_eol
+        cp      10
+        jr      z,cmdfile_eol
+
+        ld      (cmdfile_char),a
+        ld      a,(cmdfile_long)
+        or      a
+        jr      nz,cmdfile_scan       ; discard the rest of an overlong line
+        ld      a,(cmdfile_line_len)
+        cp      254
+        jr      nc,cmdfile_set_long
+        ld      hl,(cmdfile_line_ptr)
+        ld      a,(cmdfile_char)
+        ld      (hl),a
+        inc     hl
+        ld      (cmdfile_line_ptr),hl
+        ld      a,(cmdfile_line_len)
+        inc     a
+        ld      (cmdfile_line_len),a
+        jr      cmdfile_scan
+
+cmdfile_set_long:
+        ld      a,1
+        ld      (cmdfile_long),a
+        jr      cmdfile_scan
+
+cmdfile_eol:
+        call    cmdfile_run_line
+        jr      cmdfile_scan
+
+cmdfile_finish:
+        call    cmdfile_run_line       ; also run a final line without CR/LF
+        jr      cmdfile_close
+
+cmdfile_read_error:
+        cp      EC_EOF
+        jr      z,cmdfile_finish
+        call    os_errmsg
+        call    os_crlf
+        jr      cmdfile_close
+
+cmdfile_close:
+        ld      a,CH_CMD
+        SCALL   SC_CLOSE
+        jp      os_exit
+
+; Execute the accumulated line, then reset the accumulator. Blank lines and
+; lines containing only spaces are ignored, as at the interactive prompt.
+cmdfile_run_line:
+        ld      a,(cmdfile_long)
+        or      a
+        jr      z,cmdfile_not_long
+        ld      hl,cmdfile_too_long
+        call    print
+        call    os_crlf
+        jr      cmdfile_reset_line
+cmdfile_not_long:
+        ld      a,(cmdfile_line_len)
+        or      a
+        jr      z,cmdfile_reset_line
+        ld      hl,(cmdfile_line_ptr)
+        xor     a
+        ld      (hl),a
+        ld      hl,line
+        call    skip_sp
+        or      a
+        jr      z,cmdfile_reset_line
+        call    command
+cmdfile_reset_line:
+        ld      hl,line
+        ld      (cmdfile_line_ptr),hl
+        xor     a
+        ld      (cmdfile_line_len),a
+        ld      (cmdfile_long),a
+        ret
+
+cmdfile_no_name:
+        ld      hl,cmdfile_need_name
+        call    print
+        call    os_crlf
+        jp      os_exit
+
+cmdfile_need_name:
+        defm    "NPIP @filename: filename required", 13, 10, 0
+cmdfile_too_long:
+        defm    "NPIP: command line too long; skipped", 13, 10, 0
 
 os_usage:
         defm    "NPIP dest=source, or NPIP alone for a * prompt", 13, 10
@@ -97,7 +248,8 @@ os_usage:
         defm    "  LP:=SD:/README.TXT              to LP: (TT: the screen)", 13, 10
         defm    "  SY1:=TNFS://HOST/DIR/*.TXT      every .TXT, to SY1:", 13, 10
         defm    "  SD:/BAK/=SY1:*.ABS              every .ABS on SY1:, to SD:/BAK/", 13, 10
-        defm    "HDOS makes a command line capitals; the * prompt doesn't.", 13, 10, 0
+        defm    "HDOS makes a command line capitals; the * prompt doesn't.", 13, 10
+        defm    "Use NPIP @filename to read mixed-case commands from a file.", 13, 10, 0
 
 ;-----------------------------------------------------------------------------
 ; The console
@@ -591,6 +743,17 @@ con_saved:      defs    5       ; the console's mode bytes at the start
 con_last:       defb    0       ; the last byte to TT:
 dst_os_kind:    defb    0
 dst_os_name:    defw    0
+
+; State for the @ command-file reader. Its sector buffer must not overlap
+; core.inc's buf/obuf, which are used by each command as it executes.
+cmdfile_name:   defw    0
+cmdfile_ptr:    defw    0
+cmdfile_end:    defw    0
+cmdfile_line_ptr: defw  0
+cmdfile_line_len: defb  0
+cmdfile_long:   defb    0
+cmdfile_char:   defb    0
+cmdfile_buf:    defs    256
 
         include "core.inc"
         include "vars.inc"
