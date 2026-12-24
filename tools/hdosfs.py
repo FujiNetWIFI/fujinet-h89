@@ -4,8 +4,8 @@ hdosfs.py: HDOS disk images (.h8d) on the host.
 
   hdosfs.py convert IN.h17disk OUT.h8d    the draft H17Disk container -> .h8d
   hdosfs.py ls IMG [--check]              label, files, free groups
-  hdosfs.py get IMG NAME [-o OUT]         a file's sectors
-  hdosfs.py rm IMG NAME                   delete a file
+  hdosfs.py get IMG NAME [-o OUT]         extract a file or wildcard selection
+  hdosfs.py rm IMG NAME                   delete a file or wildcard selection
   hdosfs.py put IMG FILE [--name N.E] [--flags HEX] [--date DD-MMM-YY]
   hdosfs.py blank OUT [--label TEXT]      an empty 100K data disk (via appmake)
 
@@ -18,6 +18,7 @@ the directory.
 """
 
 import argparse
+import fnmatch
 import os
 import shutil
 import subprocess
@@ -222,6 +223,20 @@ class Disk:
                 return b, i, e
         return None
 
+    def matching(self, pattern):
+        # '*' matches zero or more characters; '?' matches exactly one.
+        # Without a dot, match the base name and accept any extension.
+        pattern = pattern.upper()
+        name_pattern, dot, ext_pattern = pattern.partition('.')
+        if not dot:
+            ext_pattern = '*'
+        return [
+            (b, i, e)
+            for b, i, e in self.files()
+            if fnmatch.fnmatchcase(name_of(e)[0].upper(), name_pattern)
+            and fnmatch.fnmatchcase(name_of(e)[1].upper(), ext_pattern)
+        ]
+
     def file_data(self, e):
         groups = self.chain(e[16], e[17])
         secs = []
@@ -288,25 +303,62 @@ def cmd_ls(a):
 
 def cmd_get(a):
     disk = Disk(a.image)
-    hit = disk.find(a.name)
-    if not hit:
-        fail('%s: no %s' % (a.image, a.name))
-    data, _ = disk.file_data(hit[2])
-    open(a.output or a.name.upper(), 'wb').write(data)
+    wildcard = '*' in a.name or '?' in a.name
+    if wildcard:
+        hits = disk.matching(a.name)
+    else:
+        hit = disk.find(a.name)
+        hits = [hit] if hit else []
+
+    if not hits:
+        fail('%s: no files matching %s' % (a.image, a.name))
+
+    if wildcard:
+        # With multiple matches, -o names a destination directory.
+        # With one match and -o, it names the output file.
+        if len(hits) > 1 or a.output is None:
+            outdir = a.output or '.'
+            if os.path.exists(outdir) and not os.path.isdir(outdir):
+                fail('%s is not a directory (multiple files matched)' % outdir)
+            os.makedirs(outdir, exist_ok=True)
+            for _, _, e in hits:
+                nam, ext = name_of(e)
+                filename = nam + ('.' + ext if ext else '')
+                data, _ = disk.file_data(e)
+                outfile = os.path.join(outdir, filename)
+                with open(outfile, 'wb') as f:
+                    f.write(data)
+                print('Extracted %s' % outfile)
+        else:
+            data, _ = disk.file_data(hits[0][2])
+            with open(a.output, 'wb') as f:
+                f.write(data)
+    else:
+        data, _ = disk.file_data(hits[0][2])
+        with open(a.output or a.name.upper(), 'wb') as f:
+            f.write(data)
 
 
 def cmd_rm(a):
     disk = Disk(a.image)
-    hit = disk.find(a.name)
-    if not hit:
-        fail('%s: no %s' % (a.image, a.name))
-    b, i, e = hit
-    groups = disk.chain(e[16], e[17])
-    disk.grt[groups[-1]] = disk.grt[0]
-    disk.grt[0] = groups[0]
-    e = bytearray(e)
-    e[0] = FREE
-    disk.put_entry(b, i, e)
+    if '*' in a.name or '?' in a.name:
+        hits = disk.matching(a.name)
+    else:
+        hit = disk.find(a.name)
+        hits = [hit] if hit else []
+    if not hits:
+        fail('%s: no files matching %s' % (a.image, a.name))
+
+    # Snapshot matches before modifying directory entries and the GRT.
+    for b, i, entry in hits:
+        groups = disk.chain(entry[16], entry[17])
+        disk.grt[groups[-1]] = disk.grt[0]
+        disk.grt[0] = groups[0]
+        freed = bytearray(entry)
+        freed[0] = FREE
+        disk.put_entry(b, i, freed)
+        nam, ext = name_of(entry)
+        print('Deleted %s' % (nam + ('.' + ext if ext else '')))
     disk.save()
 
 
