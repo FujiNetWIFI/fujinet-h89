@@ -84,6 +84,16 @@ start_args:
         ld      (bios_conin+1),hl
         add     hl,de
         ld      (bios_conout+1),hl
+        ; An @filename selects a command file.  The CCP has uppercased the
+        ; command tail, but it does not change the contents of that file.
+        ld      hl,line
+        call    skip_sp
+        cp      '@'
+        jr      nz,start_normal
+        inc     hl              ; past @, to the CP/M filename
+        call    cmdfile_open
+        jp      os_exit         ; cmdfile_open normally exits at EOF/errors
+start_normal:
         ld      hl,line
         jp      npip_main
 
@@ -103,7 +113,8 @@ os_usage:
         defm    "  LST:=SD:/README.TXT            to the list device (PUN:, CON:)", 13, 10
         defm    "  B:=TNFS://HOST/DIR/*.TXT       every .TXT, to B:", 13, 10
         defm    "  SD:/BAK/=B:*.COM               every .COM on B:, to SD:/BAK/", 13, 10
-        defm    "The CCP makes a command line capitals; the * prompt doesn't.", 13, 10, 0
+        defm    "The CCP makes a command line capitals; the * prompt doesn't.", 13, 10
+        defm    "NPIP @COMMANDS.TXT reads commands from a text file.", 13, 10, 0
 
 ;-----------------------------------------------------------------------------
 ; The console, through the BIOS
@@ -695,6 +706,106 @@ os_errors:
         defb    0
         defm    "failed", 0
 
+;-----------------------------------------------------------------------------
+; Commands from a CP/M text file: NPIP @filename
+;
+; Use a private FCB and DMA buffer.  NPIP's normal source/destination FCBs
+; and DMA buffer are used by command execution, so they must not be shared.
+; CP/M sequential reads are 128-byte records; 1Ah marks the text-file end.
+;-----------------------------------------------------------------------------
+cmdfile_open:
+        ld      de,cmd_fcb
+        call    fcb_parse
+        jr      c,cmdfile_badname
+        ld      de,cmd_fcb
+        ld      c,B_OPEN
+        call    BDOS
+        inc     a
+        jr      nz,cmdfile_open_ok ; BDOS FFh means not found
+        ld      a,E_NOTFOUND
+        jr      cmdfile_error
+cmdfile_badname:
+        ld      a,E_BADNAME
+cmdfile_error:
+        call    os_errmsg
+        call    os_crlf
+        jp      os_exit
+cmdfile_open_ok:
+        xor     a
+        ld      (cmd_fcb+32),a  ; begin at record zero
+        ld      (cmd_len),a
+
+cmdfile_read_record:
+        ld      de,cmd_buf
+        ld      c,B_SETDMA
+        call    BDOS
+        ld      de,cmd_fcb
+        ld      c,B_READ
+        call    BDOS
+        or      a
+        jr      nz,cmdfile_eof  ; no more records
+        ld      hl,cmd_buf
+        ld      (cmd_ptr),hl
+        ld      b,128
+cmdfile_byte:
+        ld      hl,(cmd_ptr)
+        ld      a,(hl)
+        inc     hl
+        ld      (cmd_ptr),hl
+        cp      0x1A            ; CP/M text-file end marker
+        jr      z,cmdfile_eof
+        cp      13
+        jr      z,cmdfile_eol
+        cp      10
+        jr      z,cmdfile_eol
+        ld      c,a
+        ld      a,(cmd_len)
+        cp      LINE_MAX
+        jr      nc,cmdfile_next ; discard excess chars through end of line
+        ld      e,a
+        ld      d,0
+        ld      hl,line
+        add     hl,de
+        ld      (hl),c
+        inc     a
+        ld      (cmd_len),a
+cmdfile_next:
+        djnz    cmdfile_byte
+        jr      cmdfile_read_record
+cmdfile_eol:
+        push    bc
+        call    cmdfile_exec
+        pop     bc
+        djnz    cmdfile_byte
+        jr      cmdfile_read_record
+
+cmdfile_eof:
+        call    cmdfile_exec    ; also execute a final unterminated line
+        ld      de,cmd_fcb
+        ld      c,B_CLOSE
+        call    BDOS
+        jp      os_exit
+
+; Execute the accumulated line if it contains anything but spaces.
+; The read pointer is in cmd_ptr, so command() may freely use registers.
+cmdfile_exec:
+        ld      a,(cmd_len)
+        or      a
+        ret     z
+        ld      e,a
+        ld      d,0
+        ld      hl,line
+        add     hl,de
+        ld      (hl),0
+        xor     a
+        ld      (cmd_len),a
+        ld      hl,line
+        call    skip_sp
+        or      a
+        ret     z
+        call    command
+        ret
+
 fp_pat:         defb    0       ; fcb_parse takes a pattern: * and ?
 wname:          defs    13      ; NAME.EXT, from a directory entry
 dst_os_kind:    defb    0
@@ -702,6 +813,10 @@ dev_fn:         defb    0       ; BDOS's LIST or PUNCH
 src_fcb:        defs    36
 dst_fcb:        defs    36
 tmp_fcb:        defs    36
+cmd_fcb:        defs    36      ; independent command-file FCB
+cmd_buf:        defs    128     ; independent command-file DMA record
+cmd_ptr:        defw    0       ; next byte in cmd_buf
+cmd_len:        defb    0       ; bytes accumulated in line
 
         include "core.inc"
         include "vars.inc"
