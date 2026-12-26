@@ -194,14 +194,27 @@ A>NPIP B:X.COM=SD:/X.COM
 ```
 
 - **With no arguments** NPIP gives PIP's `*` prompt, a copy a line, until
-  an empty line or ^C. With them, it makes the one copy.
+  an empty line or ^C. Under HDOS ^D leaves it too, at once, as it leaves
+  PIP's. With arguments, it makes the one copy.
 - **A URL** is a scheme of two letters or more, then `:/`: `TNFS://`,
   `HTTP://`, `SD:/` (the FujiNet's own SD card), and so on; `N:` in front
   is allowed. Anything else is the system's: `B:NAME.EXT`, `SY1:NAME.EXT`,
   or a device.
 - **Case:** the CCP and HDOS make a command line capitals, so type a URL
-  with lower case in it at the `*` prompt, which keeps it. The FujiNet finds
-  an 8.3 name whatever its case, but not a directory's.
+  with lower case in it at the `*` prompt, which keeps it, or put it in a
+  file of copies. The FujiNet finds an 8.3 name whatever its case, but not a
+  directory's.
+- **A file of copies:** `NPIP @FILE` takes its lines from a text file on a
+  disk, each a `dest=source` as it would be typed at the `*` prompt, and
+  keeps their case:
+
+  ```
+  A>NPIP @B:COPIES.TXT
+  >SY1:NPIP @SY1:COPIES.TXT
+  ```
+
+  Empty lines are skipped, and a copy that fails doesn't stop the ones
+  after it.
 - **A destination that names only a place** takes the source's name: a
   drive or disk (`C:`, `SY1:`), or a URL ending in `/` (or just a host).
   From a URL the name is made a local one: capitals, letters and digits,
@@ -219,10 +232,10 @@ A>NPIP B:X.COM=SD:/X.COM
 - **Whole records:** a copy on a CP/M disk is filled out to a 128-byte
   record with ^Z, on an HDOS disk to a 256-byte sector with NULs, and a file
   sent from one goes with its last record or sector whole.
-- **^C** stops a copy, or the `*` prompt, and leaves NPIP. What it had copied
-  goes: a network file is deleted, and a CP/M file is written as
-  `NAME.$$$`, so an old `NAME` stays. HDOS replaces an old file when the copy
-  starts.
+- **^C** stops a copy, or the `*` prompt, and leaves NPIP (^D is a key for
+  the prompt only, and only under HDOS). What it had copied goes: a network
+  file is deleted, and a CP/M file is written as `NAME.$$$`, so an old `NAME`
+  stays. HDOS replaces an old file when the copy starts.
 - **Errors** say which side and why: `sd:/NOSUCH.TXT - not found`. A BDOS
   error (Select, R/O, a bad sector) ends NPIP as it ends PIP.
 - **Wildcards:** a `*` (or `?`) in the source's name copies every file it

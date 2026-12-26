@@ -5,8 +5,8 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
 ;   NPIP dest=source        one copy
-;   NPIP                    a * prompt, a copy a line; an empty line or ^C
-;                           ends it
+;   NPIP                    a * prompt, a copy a line; an empty line, ^C
+;                           or ^D (as at PIP's prompt) ends it
 ;
 ; Each side is dev:NAME.EXT, or a URL (TNFS://HOST/PATH, SD:/NAME, ...); the
 ; destination can be a device, LP: or TT:. This is HDOS's part: the console
@@ -17,6 +17,7 @@
         include "h89.inc"
         include "hdos.inc"
 
+        DEFINE  OS_EOT          ; ^D ends the * prompt too
 TICKS           equ     TICCNT
 OS_UNIT         equ     256     ; an HDOS sector
 OS_PAD          equ     0       ; NULs fill out the last, as HDOS's own do

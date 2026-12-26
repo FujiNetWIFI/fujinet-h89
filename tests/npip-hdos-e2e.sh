@@ -4,8 +4,9 @@
 # the FujiNet's SD card (SD:/ URLs), both ways, at the * prompt and from
 # the command line; a file over 64K, whose size comes from its directory;
 # errors; TT: and LP: (LP.DVD, the FujiNet's printer); ^C in a download, an
-# upload and at the prompt; and the console as it was after. On the host,
-# every copy is checked byte for byte.
+# upload and at the prompt; ^D at the prompt, which leaves as PIP's does,
+# with no RETURN; and the console as it was after. On the host, every copy
+# is checked byte for byte.
 #
 #   tests/npip-hdos-e2e.sh --boot BOOT.h8d [--rig DIR] [--keep DIR]
 #
@@ -44,8 +45,9 @@ printer_on() {
 
 # The SD card's files: HELLO.TXT isn't a whole number of sectors, BIG.BIN
 # is over 64K, Long-Name-File.txt has a name only the * prompt can give,
-# PRINT.TXT is HDOS text (NL alone, and a tab), and STOP.BIN is for ^C (its
-# own name, so the wait for its progress line can't match an older one)
+# PRINT.TXT is HDOS text (NL alone, and a tab), STOP.BIN is for ^C (its
+# own name, so the wait for its progress line can't match an older one),
+# and EOT.TXT is named on a line that ^D ends: it must not be copied
 printer_on "${WORK}/home"
 SD="${WORK}/home/data/fujinet/SD"
 python3 -I - "${SD}" <<'EOF'
@@ -58,6 +60,7 @@ open(sd + '/BIG.BIN', 'wb').write(bytes(random.randrange(256) for _ in range(700
 open(sd + '/STOP.BIN', 'wb').write(bytes(random.randrange(256) for _ in range(70000)))
 open(sd + '/Long-Name-File.txt', 'wb').write(b'A file with a long name.\r\n')
 open(sd + '/PRINT.TXT', 'wb').write(b'NPIP to LP:\n\tA tab\nThe last line.\n')
+open(sd + '/EOT.TXT', 'wb').write(b'A ^D left before this was copied.\r\n')
 EOF
 
 # SY1: holds NPIP, and STOP.ABS to upload for ^C; SY2: is for what's copied
@@ -87,6 +90,8 @@ cp "${BOOT}" "${WORK}/boot.h8d"
     --type 'SY1:NPIP SY2:=SD:/STOP.BIN\r' --until 'STOP.BIN  ' --wait 500 --key ctrl-c --until 'Stopped.' --prompt '>' --wait 300 \
     --type 'SY1:NPIP SD:/UP.ABS=SY1:STOP.ABS\r' --until 'STOP.ABS  ' --key ctrl-c --prompt '>' --wait 300 --screen \
     --type 'SY1:NPIP\r' --prompt '*' --key ctrl-c --prompt '>' --wait 300 \
+    --type 'SY1:NPIP\r' --prompt '*' --key ctrl-d --prompt '>' --wait 300 \
+    --type 'SY1:NPIP\r' --prompt '*' --type 'sy2:=sd:/EOT.TXT' --wait 300 --key ctrl-d --prompt '>' --wait 300 --screen \
     --type 'cat sy2:\r' --until 'FILES' --prompt '>' --screen \
     > "${WORK}/run.log" 2>&1 || { grep -E 'timed out|failed' "${WORK}/run.log" >&2 || true
         sed -n '/---- screen ----/,/^\(\[fujinet\] \)\?----------------/p' "${WORK}/run.log" | sed 's/^\[fujinet\] //' | tail -30 >&2
@@ -128,6 +133,8 @@ lines(r'^>SY1:NPIP SY2:=SD:/STOP.BIN\nSTOP.BIN +\[#*\.+\] +\d+/70000\nStopped\.\
 lines(r'^>SY1:NPIP SD:/UP.ABS=SY1:STOP.ABS\nSTOP.ABS +\[.*\] +\d+/\d+\nStopped\.\n\n?>',
       '^C in an upload: Stopped.')
 lines(r'^>SY1:NPIP\n\*\^C\n\n?>', '^C at the * prompt')
+lines(r'^>SY1:NPIP\n\*\n>SY1:NPIP\n\*sy2:=sd:/EOT.TXT\n>',
+      '^D at the * prompt, and after text: out at once, nothing said, as PIP')
 lines(r'^>CAT SY2:$', 'the console as it was after (lower case typed, capitals seen)')
 EOF
 
@@ -156,6 +163,9 @@ print('PASS: SY1:NPIP.ABS to SD:/, named for it')
 if re.search(r'(?m)^\s*STOP\s*\.', open(work + '/sy2.ls').read()):
     sys.exit('FAIL: ^C in a download left STOP.BIN on SY2:')
 print('PASS: ^C in a download left nothing on SY2:')
+if re.search(r'(?m)^\s*EOT\s*\.', open(work + '/sy2.ls').read()):
+    sys.exit('FAIL: the line a ^D ended was run: EOT.TXT is on SY2:')
+print('PASS: the line a ^D ended was not run')
 if os.path.exists(sd + '/UP.ABS'):
     sys.exit('FAIL: ^C in an upload left SD:/UP.ABS')
 print('PASS: ^C in an upload left nothing on the SD card')

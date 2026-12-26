@@ -2,7 +2,8 @@
 ; NPIP's core: PIP's dest=source, each side a local file or device or a
 ; FujiNet URL. Each system's NPIP includes it after its own part, which
 ; defines TICKS, OS_UNIT (its files grow by this much: 128 or 256), OS_PAD
-; (what fills out the last one), K_DISK, K_CON, K_DEV and the os_ routines:
+; (what fills out the last one), K_DISK, K_CON, K_DEV, OS_EOT if ^D ends the
+; * prompt as well (HDOS, as it ends its PIP's) and the os_ routines:
 ;
 ;   os_conout   A out. Keeps BC, DE, HL.
 ;   os_crlf     CR LF. Keeps BC, DE, HL.
@@ -53,7 +54,8 @@ DIR_RAW         equ     0x83    ; the listing as bare names, a line each
 
 ;-----------------------------------------------------------------------------
 ; HL -> the command line's arguments, NUL-terminated, in line. With some,
-; do them and leave; with none, a * prompt until an empty line or ^C.
+; do them and leave; with none, a * prompt until an empty line, ^C or
+; (with OS_EOT) ^D.
 ;-----------------------------------------------------------------------------
 
 npip_main:
@@ -75,18 +77,29 @@ prompt:
         call    command
         jr      prompt
 prompt_ctlc:
+IFDEF OS_EOT
+        cp      4               ; a ^D isn't said: PIP doesn't say its own
+        jr      z,prompt_left
+ENDIF
         ld      hl,t_ctlc
         call    print
+prompt_left:
         call    os_crlf
         jp      os_exit
 
-; A line into line, echoed. Carry if ^C ended it.
+; A line into line, echoed. Carry if ^C ended it (A = 3) or, with OS_EOT,
+; ^D (A = 4), wherever on the line it was typed.
 getline:
         ld      hl,line
         ld      b,0
 gl_key:
         call    os_getkey
         ret     c
+IFDEF OS_EOT
+        cp      4
+        scf
+        ret     z
+ENDIF
         cp      13
         jr      z,gl_done
         cp      10
