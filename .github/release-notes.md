@@ -6,6 +6,13 @@ Like v1.0.5, this release is for the card without its 74LVC245 (needs
 FujiNetWIFI/fujinet-firmware#2232). Cards that still have the 245 should stay
 on v1.0.4.
 
+New in v1.0.12: under HDOS, ^D leaves NPIP's `*` prompt at once, as it leaves
+PIP's, with no RETURN after it (reported by Glenn F. Roberts). `NPIP @FILE`
+takes its copies from a text file on a disk, a `dest=source` a line, and keeps
+their case, which a command line can't: `NPIP @B:COPIES.TXT`,
+`SY1:NPIP @SY1:COPIES.TXT` (Jeff Tranter). In the repository, `tools/hdosfs.py`
+takes wildcards for `get` and `rm` (Jeff Tranter).
+
 New in v1.0.11: NPIP takes wildcards in the source. `NPIP B:=TNFS://HOST/DIR/*.TXT`
 copies every .TXT in that directory, `NPIP SD:/BAK/=B:A?.COM` every match on a
 disk (HDOS: `SY1:*.ABS`). A local name takes `*` and `?`; a URL only `*`, in its
